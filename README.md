@@ -2,6 +2,16 @@
 
 A minimal local macOS app that packages selected files or folders into a TAR and encrypts them with OpenPGP and AES-256. It does not upload files or rely on an online service.
 
+## YubiKey compatibility
+
+A YubiKey is optional: the two software-key modes work without hardware. For hardware mode, the device must expose a working OpenPGP smart-card applet over USB (CCID) and already contain an OpenPGP encryption/decryption key. FIDO2/WebAuthn or PIV support alone is not sufficient.
+
+- **Recommended and tested:** [YubiKey 5C NFC](https://www.yubico.com/product/yubikey-5-series/yubikey-5c-nfc/) via USB-C. This is the model used for the physical-card tests described below.
+- **Other OpenPGP-capable models:** YubiKey 5 Series (such as 5 NFC, 5C, 5 Nano, 5C Nano and 5Ci), YubiKey 5 FIPS Series, and older YubiKey 4 and NEO models provide OpenPGP support, but have not been individually tested with this app. Firmware, supported key algorithms and certificate storage vary; older cards may require the matching public certificate to be imported into GnuPG separately.
+- **Not suitable:** FIDO-only devices, including the standard Security Key series and YubiKey Bio FIDO Edition, cannot provide the required OpenPGP functionality.
+
+Check the actual device with `gpg --card-status` and refer to [Yubico's OpenPGP documentation](https://developers.yubico.com/PGP/) before purchasing or provisioning a card. A new, unconfigured YubiKey is not ready for encryption until its OpenPGP key has been provisioned. The app does not generate or overwrite keys on the hardware.
+
 ## Choose your encryption key
 
 All three choices are always visible. The app remembers the selected mode and, for software keys, the chosen fingerprint. Change it any time.
