@@ -39,6 +39,13 @@ make test
 
 The tests create isolated disposable GnuPG homes and synthetic protected and unprotected keys. They exercise encryption/decryption, key selection and generation, public certificate import, key backups, recipient validation, duplicate names, directory preservation, failure cleanup, and user-friendly error handling. No real user files or keys are involved.
 
+For a tested GnuPG 2.5.25 runtime, build the portable bundle in a fresh, non-synced staging directory to avoid filesystem metadata causing macOS code-signature verification failures:
+
+```bash
+stage=$(mktemp -d /tmp/yke-portable.XXXXXXXX)
+make portable-app RUNTIME_DIR=/path/to/verified/GnuPG PORTABLE_APP="$stage/YubiKey Encryptor.app"
+```
+
 A shareable bundle must include the matching third-party notices and corresponding source package for its included GPL/LGPL components. Developer ID signing and Apple notarization are separate from the development build. Do not distribute an obsolete or unverified bundled cryptography runtime.
 
 ## Status and licensing

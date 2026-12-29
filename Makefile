@@ -25,8 +25,9 @@ app: build
 
 # A tested, relocatable runtime and its corresponding-source archive are required.
 RUNTIME_DIR ?=
-PORTABLE_APP := dist/.build.noindex/YubiKey Encryptor Portable.app
+PORTABLE_APP ?=
 portable-app: app
+	test -n '$(PORTABLE_APP)'
 	test -n '$(RUNTIME_DIR)'
 	test -x '$(RUNTIME_DIR)/bin/gpg'
 	'$(RUNTIME_DIR)/bin/gpg' --version | head -n 1 | grep -Fx 'gpg (GnuPG) 2.5.25'
@@ -36,5 +37,7 @@ portable-app: app
 	/usr/libexec/PlistBuddy -c 'Set :LSMinimumSystemVersion 27.0' '$(PORTABLE_APP)/Contents/Info.plist'
 	/usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 0.4.1' '$(PORTABLE_APP)/Contents/Info.plist'
 	/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 7' '$(PORTABLE_APP)/Contents/Info.plist'
+	xattr -dr com.apple.FinderInfo '$(PORTABLE_APP)' 2>/dev/null || true
+	xattr -dr com.apple.ResourceFork '$(PORTABLE_APP)' 2>/dev/null || true
 	codesign --force --sign - '$(PORTABLE_APP)'
 	codesign --verify --deep --strict '$(PORTABLE_APP)'
