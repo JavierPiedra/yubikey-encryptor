@@ -69,7 +69,7 @@ final class FileSelection: ObservableObject {
     @Published var selectedLocal = UserDefaults.standard.string(forKey: "SelectedLocalKey") ?? ""
 
     var ready: Bool {
-        if mode == .yubikey { return true }
+        if mode == .yubikey { return !recipient.isEmpty }
         if mode == .existing { return localKeys.contains(where: { $0.fingerprint == selectedLocal }) }
         return false
     }
@@ -204,6 +204,7 @@ final class FileSelection: ObservableObject {
     func decrypt() {
         guard !busy, ready, let chosenMode = mode else { return }
         let chosenLocal = selectedLocal
+        let chosenCard = recipient
         guard let gpg = EncryptionEngine.findGPG() else { error = "GnuPG is unavailable. Install or repair the application before continuing."; return }
         let open = NSOpenPanel()
         open.canChooseFiles = true
@@ -234,17 +235,20 @@ final class FileSelection: ObservableObject {
         }
         Task {
             do {
-                let key = try await Task.detached(priority: .userInitiated) {
+                try await Task.detached(priority: .userInitiated) {
                     let engine = EncryptionEngine(gpg: gpg)
-                    let key: String
-                    if chosenMode == .yubikey { key = try engine.detectCard(); try engine.verifyCardBackedSecret(key) }
-                    else { key = chosenLocal; try engine.verifyLocalSecret(key) }
-                    try engine.decrypt(source: source, destination: destination, expectedRecipient: key, progress: report)
-                    return key
+                    if chosenMode == .yubikey {
+                        try engine.decryptWithCard(source: source, selectedRecipient: chosenCard, destination: destination, progress: report)
+                    } else {
+                        try engine.verifyLocalSecret(chosenLocal)
+                        try engine.decrypt(source: source, destination: destination, expectedRecipient: chosenLocal, progress: report)
+                    }
                 }.value
-                recipient = key
                 status = "Decrypted: \(destination.lastPathComponent). Open it to recover the files."
             } catch {
+                if chosenMode == .yubikey, error is CardSelectionChangedError || error is CardUnavailableError {
+                    recipient = ""
+                }
                 self.error = FriendlyError.message(for: error)
                 status = "Decryption canceled or failed. The encrypted original is unchanged."
             }
@@ -255,6 +259,7 @@ final class FileSelection: ObservableObject {
     func encrypt() {
         guard !busy, ready, !items.isEmpty, let chosenMode = mode else { return }
         let chosenLocal = selectedLocal
+        let chosenCard = recipient
         guard let gpg = EncryptionEngine.findGPG() else { error = "GnuPG is unavailable. Install or repair the application before continuing."; return }
         let panel = NSSavePanel()
         let formatter = DateFormatter()
@@ -278,17 +283,20 @@ final class FileSelection: ObservableObject {
         }
         Task {
             do {
-                let key = try await Task.detached(priority: .userInitiated) {
+                try await Task.detached(priority: .userInitiated) {
                     let engine = EncryptionEngine(gpg: gpg)
-                    let key: String
-                    if chosenMode == .yubikey { key = try engine.detectCard() }
-                    else { key = chosenLocal; try engine.verifyLocalSecret(key) }
-                    try engine.encrypt(sources: urls, recipient: key, destination: destination, progress: report)
-                    return key
+                    if chosenMode == .yubikey {
+                        try engine.encryptWithCard(sources: urls, selectedRecipient: chosenCard, destination: destination, progress: report)
+                    } else {
+                        try engine.verifyLocalSecret(chosenLocal)
+                        try engine.encrypt(sources: urls, recipient: chosenLocal, destination: destination, progress: report)
+                    }
                 }.value
-                recipient = key
                 status = "Encrypted: \(destination.lastPathComponent)"
             } catch {
+                if chosenMode == .yubikey, error is CardSelectionChangedError || error is CardUnavailableError {
+                    recipient = ""
+                }
                 self.error = FriendlyError.message(for: error)
                 status = "Encryption canceled or failed. Originals are unchanged."
             }
@@ -314,7 +322,7 @@ struct ContentView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Detect YubiKey", action: model.detectCard).disabled(model.busy)
                     }
-                    Text("Use your configured OpenPGP YubiKey. Decryption requires your PIN and touch according to the card policy.")
+                    Text("Verify the displayed fingerprint before continuing. If the card changes, detect it again. Decryption requires your PIN and touch according to the card policy.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else if model.mode == .existing {
                     HStack {

@@ -11,6 +11,11 @@ public struct CardUnavailableError: LocalizedError, Sendable {
     public init() {}
 }
 
+public struct CardSelectionChangedError: LocalizedError, Sendable {
+    public let errorDescription: String? = "The connected YubiKey does not match the selected encryption key. Detect the YubiKey again and confirm its fingerprint before continuing."
+    public init() {}
+}
+
 /// Keep diagnostics actionable without presenting raw system output, personal UIDs, or paths.
 public enum FriendlyError {
     public static func command(arguments: [String], diagnostic: String) -> Error {
@@ -75,7 +80,7 @@ public enum FriendlyError {
 
     public static func message(for error: Error) -> String {
         if let custom = error as? LocalizedError, let message = custom.errorDescription,
-           error is EncryptionError || error is CardUnavailableError { return message }
+           error is EncryptionError || error is CardUnavailableError || error is CardSelectionChangedError { return message }
         let ns = error as NSError
         if ns.domain == NSCocoaErrorDomain {
             switch ns.code {
@@ -161,9 +166,11 @@ public struct EncryptionEngine: Sendable {
         throw EncryptionError("No OpenPGP encryption key was found on the YubiKey. Check its configuration.")
     }
 
-    public func detectCard() throws -> String {
+    public func detectCard(expectedRecipient: String? = nil) throws -> String {
+        let expected = try expectedRecipient.map(Self.fingerprint)
         let output = try run(gpg, ["--no-options", "--batch", "--no-tty", "--with-colons", "--card-status"], timeout: 20)
         let detected = try Self.cardEncryptionFingerprint(from: output)
+        if let expected, detected != expected { throw CardSelectionChangedError() }
         do { try verifyKey(detected) }
         catch {
             // A card-provisioned public certificate makes a fresh local keyring usable offline.
@@ -184,7 +191,7 @@ public struct EncryptionEngine: Sendable {
             // Re-read the card after import so GnuPG associates the public key with its card stub.
             let again = try run(gpg, ["--no-options", "--batch", "--no-tty", "--with-colons", "--card-status"], timeout: 20)
             guard try Self.cardEncryptionFingerprint(from: again) == detected else {
-                throw EncryptionError("The YubiKey changed during detection. Please try again.")
+                throw CardSelectionChangedError()
             }
         }
         try verifyKey(detected)
@@ -302,7 +309,7 @@ public struct EncryptionEngine: Sendable {
         let stage = destination.deletingLastPathComponent().appendingPathComponent(".openpgp-backup-\(UUID().uuidString).tmp")
         defer { try? fm.removeItem(at: stage) }
         try fm.copyItem(at: backup, to: stage)
-        try fm.moveItem(at: stage, to: destination)
+        try publishExclusive(stage, to: destination)
     }
 
     /// Refuse a software private key, even if it is a copy of the card key.
@@ -369,6 +376,33 @@ public struct EncryptionEngine: Sendable {
         return matchingKeyIsUsable
     }
 
+    /// Bind hardware operations to the fingerprint displayed when the user chose the card.
+    public func encryptWithCard(sources: [URL], selectedRecipient: String, destination: URL,
+                                progress: @Sendable (Phase) -> Void = { _ in }) throws {
+        let key = try detectCard(expectedRecipient: selectedRecipient)
+        try encrypt(sources: sources, recipient: key, destination: destination, progress: progress)
+    }
+
+    public func decryptWithCard(source: URL, selectedRecipient: String, destination: URL,
+                                progress: @Sendable (Phase) -> Void = { _ in }) throws {
+        let key = try detectCard(expectedRecipient: selectedRecipient)
+        try verifyCardBackedSecret(key)
+        try decrypt(source: source, destination: destination, expectedRecipient: key, progress: progress)
+    }
+
+    /// One atomic, no-replace publication for every output path. Staging is in the destination directory.
+    private func publishExclusive(_ staged: URL, to destination: URL) throws {
+        let result = staged.path.withCString { source in
+            destination.path.withCString { target in
+                renamex_np(source, target, UInt32(RENAME_EXCL))
+            }
+        }
+        if result != 0 {
+            let code = errno
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        }
+    }
+
     /// Produce only an encrypted output; originals are never written or removed.
     public func encrypt(sources: [URL], recipient: String, destination: URL,
                         progress: @Sendable (Phase) -> Void = { _ in }) throws {
@@ -425,7 +459,7 @@ public struct EncryptionEngine: Sendable {
             progress(.saving)
             try fm.copyItem(at: encrypted, to: staged)
             try fm.removeItem(at: workspace)
-            try fm.moveItem(at: staged, to: destination)
+            try publishExclusive(staged, to: destination)
             return
         } catch { operationError = error }
         progress(.cleaning)
@@ -488,7 +522,7 @@ public struct EncryptionEngine: Sendable {
             try fm.copyItem(at: plaintext, to: staged)
             progress(.cleaning)
             try fm.removeItem(at: workspace)
-            try fm.moveItem(at: staged, to: destination)
+            try publishExclusive(staged, to: destination)
             return
         } catch { failure = error }
         progress(.cleaning)
